@@ -10,7 +10,8 @@ RUN dotnet publish src/FaNotify -c Release --no-restore -p:UseAppHost=false -p:I
 
 FROM mcr.microsoft.com/dotnet/runtime:10.0-alpine
 WORKDIR /app
-RUN apk add --no-cache su-exec
+RUN apk upgrade --no-cache busybox busybox-binsh ssl_client \
+    && apk add --no-cache su-exec
 COPY --from=build /out .
 COPY <<'EOF' /usr/local/bin/docker-entrypoint.sh
 #!/bin/sh
