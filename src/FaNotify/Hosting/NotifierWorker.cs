@@ -8,6 +8,7 @@ using FaNotify.Logging;
 using FaNotify.Notifications;
 using FaNotify.Solver;
 using FaNotify.State;
+using FaNotify.Telemetry;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -17,7 +18,8 @@ internal sealed class NotifierWorker(
     AppConfig config,
     CookieSession cookies,
     IHttpClientFactory httpClientFactory,
-    ILogger<NotifierWorker> logger) : BackgroundService
+    ILogger<NotifierWorker> logger,
+    TelemetryWorker? telemetry = null) : BackgroundService
 {
     private const int RegisteredUserThreshold = 15000;
     private const int LowTrafficIntervalMinutes = 1;
@@ -29,6 +31,23 @@ internal sealed class NotifierWorker(
     private DateTimeOffset? alertedExpiry;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var polling = PollAsync(stoppingToken);
+        try
+        {
+            await polling;
+        }
+        finally
+        {
+            // The host handles background service faults without raising AppDomain.UnhandledException.
+            if (polling.Exception?.InnerException is { } exception)
+            {
+                telemetry?.RecordCrash(exception);
+            }
+        }
+    }
+
+    private async Task PollAsync(CancellationToken stoppingToken)
     {
         var faClient = httpClientFactory.CreateClient(HttpClientNames.Fa);
         var discordClient = httpClientFactory.CreateClient(HttpClientNames.Discord);

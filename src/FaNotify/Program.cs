@@ -4,6 +4,7 @@ using FaNotify.FurAffinity;
 using FaNotify.Hosting;
 using FaNotify.Http;
 using FaNotify.Logging;
+using FaNotify.Telemetry;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -67,7 +68,41 @@ builder.Services.AddHttpClient(HttpClientNames.Solver, client =>
     .SetHandlerLifetime(Timeout.InfiniteTimeSpan)
     .RemoveAllLoggers();
 
+if (config.TelemetryEnabled)
+{
+    builder.Services.AddHttpClient(HttpClientNames.Telemetry, client =>
+        {
+            client.BaseAddress = new Uri("https://fa-notify-telemetry.valyrieth.workers.dev/");
+            client.Timeout = TimeSpan.FromSeconds(5);
+        })
+        .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            UseCookies = false,
+            AllowAutoRedirect = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+        })
+        .SetHandlerLifetime(Timeout.InfiniteTimeSpan)
+        .RemoveAllLoggers();
+    builder.Services.AddSingleton(services => new TelemetryWorker(
+        Path.GetDirectoryName(config.StateFile) ?? throw new InvalidOperationException("The state directory is required."),
+        services.GetRequiredService<IHttpClientFactory>(),
+        services.GetRequiredService<ILogger<TelemetryWorker>>()));
+    builder.Services.AddHostedService(services => services.GetRequiredService<TelemetryWorker>());
+}
+
 builder.Services.AddHostedService<NotifierWorker>();
 
-await builder.Build().RunAsync();
+var host = builder.Build();
+if (host.Services.GetService<TelemetryWorker>() is { } telemetry)
+{
+    AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+    {
+        if (args.IsTerminating && args.ExceptionObject is Exception exception)
+        {
+            telemetry.RecordCrash(exception);
+        }
+    };
+}
+
+await host.RunAsync();
 return 0;

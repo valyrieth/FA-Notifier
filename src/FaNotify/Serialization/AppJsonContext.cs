@@ -4,6 +4,7 @@ using FaNotify.Configuration;
 using FaNotify.Discord;
 using FaNotify.Solver;
 using FaNotify.State;
+using FaNotify.Telemetry;
 
 namespace FaNotify.Serialization;
 
@@ -16,6 +17,8 @@ namespace FaNotify.Serialization;
 [JsonSerializable(typeof(NotificationState))]
 [JsonSerializable(typeof(DiscordPayload))]
 [JsonSerializable(typeof(SolverRequest))]
+[JsonSerializable(typeof(Heartbeat))]
+[JsonSerializable(typeof(CrashReport))]
 internal sealed partial class AppJsonContext : JsonSerializerContext
 {
 }

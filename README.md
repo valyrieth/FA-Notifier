@@ -27,6 +27,7 @@ It reports new **submissions, watches, comments, favorites, journals and notes**
    ```
 
    Make sure `cookies.txt` and `settings.json` exist before starting; otherwise Docker creates empty folders with those names.
+   To start without [telemetry](#telemetry), set `"telemetryEnabled": false` in `settings.json` before running Compose.
 
    Or build from a clone of this repository (`docker-compose.override.yml` makes Compose build locally):
 
@@ -110,11 +111,21 @@ Edit `settings.json`; `//` comments and trailing commas are allowed:
 | `failureAlertThreshold` | `3` | Number of failed checks in a row before a Discord alert is sent. A login redirect (expired session) alerts immediately. |
 | `logLevel` | `Information` | Minimum log level: `Trace`, `Debug`, `Information`, `Warning`, `Error`, `Critical`, or `None`. |
 | `maxLogFileSizeMiB` | `20` | Maximum size of each log file in MiB, including its continuation line. Set a positive whole number. The default matches [VS Code's large-file size threshold](https://github.com/microsoft/vscode/blob/1e3dc27c78aa4213315b9772d2207218901bcbb3/src/vs/editor/common/model/textModel.ts#L160). |
+| `telemetryEnabled` | `true` | Send usage heartbeats and limited crash reports. Set to `false` to disable both. See [Telemetry](#telemetry). |
 | `notifyOn` | All types | Notification types: `submissions`, `watches`, `comments`, `favorites`, `journals`, `notes`. |
 | `notificationPrefix` | Empty | Optional text prepended to Discord messages. |
 | `userAgent` | Firefox UA | User-Agent sent to FurAffinity. |
 | `useFlareSolverr` | `false` | Fall back to the optional browser-based FlareSolverr service when Cloudflare blocks a normal request. |
 | `flareSolverrUrl` | `http://flaresolverr:8191/v1` | FlareSolverr API endpoint. `settings.example.json` sets `http://fa-solver:8191/v1` to match the Compose service; change it if you rename the service or run the solver elsewhere. |
+
+## Telemetry
+
+Telemetry is enabled by default, including for existing settings files that omit `telemetryEnabled`. To opt out, set `"telemetryEnabled": false` in `settings.json` and restart the container. Disabling telemetry stops new reports but does not delete data already sent.
+
+- **Heartbeats:** At startup and every 10 minutes, the app sends its version and a random installation ID saved in `/data/telemetry-id` to `https://fa-notify-telemetry.valyrieth.workers.dev/heartbeat`. This counts installations recently seen, not individual users, and does not indicate whether Fur Affinity polling succeeded.
+- **Crashes:** When a terminating .NET exception or an unhandled notifier worker error can be captured, the app saves the latest report locally and retries sending it to the same Worker at `/crash` after restart. It contains the installation ID, app version at the time of the crash, UTC time, and up to eight FA Notify stack-frame names (no source paths or line numbers). Normal poll failures, hard kills, and native crashes are not reported.
+
+The Cloudflare-hosted collector receives no cookies, Discord webhook URLs, exception messages, application logs, or notification contents. As with other HTTPS requests, the hosting provider can see the connection IP address; the app does not send it as telemetry. Telemetry runs independently and a collection outage does not stop notifications.
 
 ## Reliability
 

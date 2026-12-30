@@ -10,6 +10,12 @@ internal static partial class LogMessages
     [LoggerMessage(Level = LogLevel.Error, Message = "Startup failed: {Message}")]
     public static partial void StartupFailed(this ILogger logger, string message);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Telemetry request failed: {Reason}. Notifications are unaffected.")]
+    public static partial void TelemetryRequestFailed(this ILogger logger, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not {Operation} telemetry data: {Reason}.")]
+    public static partial void TelemetryStorageFailed(this ILogger logger, string operation, string reason);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "FlareSolverr is ready.")]
     public static partial void SolverReady(this ILogger logger);
 

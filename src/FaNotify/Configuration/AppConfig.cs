@@ -20,7 +20,8 @@ internal sealed record AppConfig(
     long MaxLogFileSizeBytes,
     bool UseFlareSolverr,
     Uri FlareSolverrUrl,
-    HashSet<string> NotifyOn)
+    HashSet<string> NotifyOn,
+    bool TelemetryEnabled)
 {
     private const string DefaultFlareSolverrUrl = "http://flaresolverr:8191/v1";
 
@@ -94,6 +95,7 @@ internal sealed record AppConfig(
             settings.MaxLogFileSizeMiB * AppSettings.BytesPerMiB,
             settings.UseFlareSolverr ?? false,
             solverUri,
-            notifyOn);
+            notifyOn,
+            settings.TelemetryEnabled);
     }
 }

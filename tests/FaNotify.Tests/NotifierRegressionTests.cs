@@ -1,10 +1,14 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
+using FaNotify.Configuration;
 using FaNotify.Discord;
 using FaNotify.FurAffinity;
 using FaNotify.Logging;
 using FaNotify.Notifications;
+using FaNotify.Serialization;
 using FaNotify.State;
+using FaNotify.Telemetry;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -212,6 +216,70 @@ public sealed class NotifierRegressionTests(TestContext context)
         Assert.AreEqual("Existing log", File.ReadAllText(next));
     }
 
+    [TestMethod]
+    [DataRow("{}", true)]
+    [DataRow("""{"telemetryEnabled":false}""", false)]
+    public void TelemetrySettings_WhenOmittedOrDisabled_UsesExpectedSetting(string json, bool enabled)
+    {
+        var settings = JsonSerializer.Deserialize(json, AppJsonContext.Default.AppSettings);
+
+        Assert.IsNotNull(settings);
+        Assert.AreEqual(enabled, settings.TelemetryEnabled);
+    }
+
+    [TestMethod]
+    public async Task TelemetryHeartbeat_AfterRestart_SendsOnlyStableIdAndVersion()
+    {
+        using var temp = new TemporaryDirectory();
+        using var handler = new TelemetryHandler();
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("https://example.test/") };
+        using var firstRun = new TelemetryWorker(temp.Path, new SingleClientFactory(client), NullLogger<TelemetryWorker>.Instance);
+        await firstRun.SendReportsAsync(client, context.CancellationToken);
+        using var secondRun = new TelemetryWorker(temp.Path, new SingleClientFactory(client), NullLogger<TelemetryWorker>.Instance);
+        await secondRun.SendReportsAsync(client, context.CancellationToken);
+
+        CollectionAssert.AreEqual(new[] { "/heartbeat", "/heartbeat" }, handler.Requests.Select(request => request.Path).ToArray());
+        using var first = JsonDocument.Parse(handler.Requests[0].Body);
+        using var second = JsonDocument.Parse(handler.Requests[1].Body);
+        var heartbeat = first.RootElement;
+        CollectionAssert.AreEquivalent(new[] { "installationId", "version" }, heartbeat.EnumerateObject().Select(property => property.Name).ToArray());
+        var id = heartbeat.GetProperty("installationId").GetGuid();
+        Assert.AreNotEqual(Guid.Empty, id);
+        Assert.AreEqual(id, second.RootElement.GetProperty("installationId").GetGuid());
+        Assert.IsFalse(string.IsNullOrWhiteSpace(heartbeat.GetProperty("version").GetString()));
+    }
+
+    [TestMethod]
+    public async Task TelemetryCrash_WhenRejected_RetriesAfterRestartWithoutSendingExceptionDetails()
+    {
+        using var temp = new TemporaryDirectory();
+        using var handler = new TelemetryHandler { CrashStatus = HttpStatusCode.ServiceUnavailable };
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("https://example.test/") };
+        using var firstRun = new TelemetryWorker(temp.Path, new SingleClientFactory(client), NullLogger<TelemetryWorker>.Instance);
+        var brokenState = Path.Combine(temp.Path, "private-source-path.json");
+        File.WriteAllText(brokenState, "null");
+        var error = Assert.ThrowsExactly<InvalidDataException>(() => StateFile.Load(brokenState));
+        firstRun.RecordCrash(error);
+        Assert.IsEmpty(handler.Requests);
+        await firstRun.SendReportsAsync(client, context.CancellationToken);
+
+        handler.CrashStatus = HttpStatusCode.NoContent;
+        using var secondRun = new TelemetryWorker(temp.Path, new SingleClientFactory(client), NullLogger<TelemetryWorker>.Instance);
+        await secondRun.SendReportsAsync(client, context.CancellationToken);
+        await secondRun.SendReportsAsync(client, context.CancellationToken);
+
+        var reports = handler.Requests.Where(request => request.Path == "/crash").ToArray();
+        Assert.HasCount(2, reports);
+        Assert.AreEqual(reports[0].Body, reports[1].Body);
+        using var envelope = JsonDocument.Parse(reports[1].Body);
+        var crash = envelope.RootElement;
+        CollectionAssert.AreEquivalent(new[] { "installationId", "version", "occurredAtUtc", "stackTrace" },
+            crash.EnumerateObject().Select(property => property.Name).ToArray());
+        Assert.AreEqual(TimeSpan.Zero, crash.GetProperty("occurredAtUtc").GetDateTimeOffset().Offset);
+        CollectionAssert.AreEqual(new[] { "FaNotify.State.StateFile.Load" },
+            crash.GetProperty("stackTrace").EnumerateArray().Select(frame => frame.GetString()).ToArray());
+    }
+
     private async Task<NotificationSnapshot> FetchAsync(string homepage)
     {
         using var client = new HttpClient(new StubHandler(request => new HttpResponseMessage(HttpStatusCode.OK)
@@ -229,6 +297,24 @@ public sealed class NotifierRegressionTests(TestContext context)
             cancellationToken.ThrowIfCancellationRequested();
             return Task.FromResult(respond(request));
         }
+    }
+
+    private sealed class TelemetryHandler : HttpMessageHandler
+    {
+        public readonly List<(string Path, string Body)> Requests = [];
+        public HttpStatusCode CrashStatus { get; set; } = HttpStatusCode.NoContent;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            Requests.Add((path, await request.Content!.ReadAsStringAsync(cancellationToken)));
+            return new HttpResponseMessage(path == "/crash" ? CrashStatus : HttpStatusCode.NoContent);
+        }
+    }
+
+    private sealed class SingleClientFactory(HttpClient client) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => client;
     }
 
     private sealed class TemporaryDirectory : IDisposable

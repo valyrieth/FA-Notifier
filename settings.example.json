@@ -4,6 +4,7 @@
   "failureAlertThreshold": 3,
   "logLevel": "Information",
   "maxLogFileSizeMiB": 20,
+  "telemetryEnabled": true,
   "notifyOn": [
     "submissions",
     "watches",
