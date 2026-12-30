@@ -18,6 +18,7 @@ CookieSession cookies;
 try
 {
     config = AppConfig.Load();
+    loggerProvider.MaxFileSizeBytes = config.MaxLogFileSizeBytes;
     cookies = CookieFile.Load(config.CookieFile, config.RefreshedCookieFile);
 }
 catch (Exception exception)

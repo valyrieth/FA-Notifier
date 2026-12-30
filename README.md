@@ -95,7 +95,7 @@ PUID="$(id -u)" PGID="$(id -g)" docker compose up -d --build  # from a clone: bu
 
 The notifier runs as that non-root UID/GID. Creating the data and log folders before starting keeps their parent directory owned by your host user. Check startup with `docker compose logs -f fa-notify`.
 
-The Compose bind mounts keep state in `./fa-notifier/data/notifications.json` and create a unique log file under `./fa-notifier/logs/` on every boot. Each notification is logged as delivered only after Discord accepts its batch, and the saved state is updated after every accepted batch, so a failure part-way through a large set does not cause already-delivered items to be sent again. Stop the service with `docker compose down`; the notification history and log files remain on the host.
+The Compose bind mounts keep state in `./fa-notifier/data/notifications.json` and create a unique log file under `./fa-notifier/logs/` on every boot. When a log reaches `maxLogFileSizeMiB`, logging continues in a numbered file, and the previous file ends with the next filename. Existing logs are not modified or deleted. Each notification is logged as delivered only after Discord accepts its batch, and the saved state is updated after every accepted batch, so a failure part-way through a large set does not cause already-delivered items to be sent again. Stop the service with `docker compose down`; the notification history and log files remain on the host.
 
 ## Settings
 
@@ -107,6 +107,7 @@ Edit `settings.json`; `//` comments and trailing commas are allowed:
 | `pollIntervalMinutes` | `30` | Normal check interval, plus up to 10% (at most 30 seconds) of random delay so requests are not perfectly periodic. Below 15,000 registered users online, checks switch to once per minute until the count reaches 15,000. |
 | `failureAlertThreshold` | `3` | Number of failed checks in a row before a Discord alert is sent. A login redirect (expired session) alerts immediately. |
 | `logLevel` | `Information` | Minimum log level: `Trace`, `Debug`, `Information`, `Warning`, `Error`, `Critical`, or `None`. |
+| `maxLogFileSizeMiB` | `20` | Maximum size of each log file in MiB, including its continuation line. Set a positive whole number. The default matches [VS Code's large-file size threshold](https://github.com/microsoft/vscode/blob/1e3dc27c78aa4213315b9772d2207218901bcbb3/src/vs/editor/common/model/textModel.ts#L160). |
 | `notifyOn` | All types | Notification types: `submissions`, `watches`, `comments`, `favorites`, `journals`, `notes`. |
 | `notificationPrefix` | Empty | Optional text prepended to Discord messages. |
 | `userAgent` | Firefox UA | User-Agent sent to FurAffinity. |

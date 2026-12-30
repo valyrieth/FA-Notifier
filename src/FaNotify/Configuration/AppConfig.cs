@@ -17,6 +17,7 @@ internal sealed record AppConfig(
     int IntervalMinutes,
     int FailureAlertThreshold,
     LogLevel LogLevel,
+    long MaxLogFileSizeBytes,
     bool UseFlareSolverr,
     Uri FlareSolverrUrl,
     HashSet<string> NotifyOn)
@@ -52,6 +53,11 @@ internal sealed record AppConfig(
             throw new InvalidOperationException("failureAlertThreshold must be a positive whole number.");
         }
 
+        if (settings.MaxLogFileSizeMiB < 1)
+        {
+            throw new InvalidOperationException("maxLogFileSizeMiB must be a positive whole number.");
+        }
+
         var logLevelText = settings.LogLevel?.Trim() ?? "Information";
         if (!Enum.TryParse<LogLevel>(logLevelText, ignoreCase: true, out var logLevel)
             || !Enum.IsDefined(logLevel)
@@ -85,6 +91,7 @@ internal sealed record AppConfig(
             settings.PollIntervalMinutes,
             settings.FailureAlertThreshold,
             logLevel,
+            settings.MaxLogFileSizeMiB * AppSettings.BytesPerMiB,
             settings.UseFlareSolverr ?? false,
             solverUri,
             notifyOn);

@@ -3,6 +3,7 @@
   "pollIntervalMinutes": 30,
   "failureAlertThreshold": 3,
   "logLevel": "Information",
+  "maxLogFileSizeMiB": 20,
   "notifyOn": [
     "submissions",
     "watches",

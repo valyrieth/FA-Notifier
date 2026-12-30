@@ -1,3 +1,5 @@
+using System.Text;
+using FaNotify.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace FaNotify.Logging;
@@ -5,20 +7,89 @@ namespace FaNotify.Logging;
 internal sealed class AppLoggerProvider : ILoggerProvider
 {
     private readonly Lock gate = new();
-    private readonly StreamWriter file;
+    private static readonly byte[] NewLine = Encoding.UTF8.GetBytes(Environment.NewLine);
+    private readonly string path;
+    private FileStream file;
+    private int part = 1;
+    private string nextPath;
+    private byte[] continuation;
 
     public AppLoggerProvider(string path)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        file = new StreamWriter(new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
-        {
-            AutoFlush = true
-        };
+        this.path = Path.GetFullPath(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(this.path)!);
+        file = OpenFile(this.path);
+        (nextPath, continuation) = NextPart();
     }
+
+    public long MaxFileSizeBytes { private get; set; } = AppSettings.DefaultMaxLogFileSizeMiB * AppSettings.BytesPerMiB;
 
     public ILogger CreateLogger(string categoryName) => new AppLogger(this);
 
-    public void Dispose() => file.Dispose();
+    public void Dispose()
+    {
+        lock (gate)
+        {
+            file.Dispose();
+        }
+    }
+
+    private static FileStream OpenFile(string path) => new(path, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite);
+
+    private (string Path, byte[] Notice) NextPart()
+    {
+        var extension = Path.GetExtension(path);
+        var next = $"{path[..^extension.Length]}.part-{part + 1:D4}{extension}";
+        return (next, Encoding.UTF8.GetBytes($"Log continues in {Path.GetFileName(next)}.{Environment.NewLine}"));
+    }
+
+    private long AvailableBytes => MaxFileSizeBytes - file.Position - continuation.Length - NewLine.Length;
+
+    private void Rotate()
+    {
+        var nextFile = OpenFile(nextPath);
+        try
+        {
+            file.Write(continuation);
+            file.Dispose();
+        }
+        catch
+        {
+            nextFile.Dispose();
+            throw;
+        }
+
+        file = nextFile;
+        part++;
+        (nextPath, continuation) = NextPart();
+    }
+
+    private void WriteToFile(ReadOnlySpan<byte> entry)
+    {
+        if (entry.Length > AvailableBytes && file.Position > 0)
+        {
+            Rotate();
+        }
+
+        while (entry.Length > AvailableBytes)
+        {
+            var split = (int)AvailableBytes;
+            // Back up to a UTF-8 character boundary before splitting an oversized entry.
+            while ((entry[split] & 0xC0) == 0x80)
+            {
+                split--;
+            }
+
+            file.Write(entry[..split]);
+            file.Write(NewLine);
+            entry = entry[split..];
+            Rotate();
+        }
+
+        file.Write(entry);
+        file.Write(NewLine);
+        file.Flush();
+    }
 
     private void Write(LogLevel level, string message)
     {
@@ -27,7 +98,7 @@ internal sealed class AppLoggerProvider : ILoggerProvider
         lock (gate)
         {
             console.WriteLine(entry);
-            file.WriteLine(entry);
+            WriteToFile(Encoding.UTF8.GetBytes(entry));
         }
     }
 

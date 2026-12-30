@@ -9,4 +9,9 @@ internal sealed record AppSettings(
     string? UserAgent = null,
     bool? UseFlareSolverr = null,
     string? FlareSolverrUrl = null,
-    string? LogLevel = "Information");
+    string? LogLevel = "Information",
+    int MaxLogFileSizeMiB = AppSettings.DefaultMaxLogFileSizeMiB)
+{
+    public const int DefaultMaxLogFileSizeMiB = 20;
+    public const long BytesPerMiB = 1024L * 1024;
+}
