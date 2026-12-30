@@ -63,6 +63,8 @@ builder.Services.AddHttpClient(HttpClientNames.Solver, client =>
         client.BaseAddress = config.FlareSolverrUrl;
         client.Timeout = TimeSpan.FromSeconds(90);
     })
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
+    .SetHandlerLifetime(Timeout.InfiniteTimeSpan)
     .RemoveAllLoggers();
 
 builder.Services.AddHostedService<NotifierWorker>();
