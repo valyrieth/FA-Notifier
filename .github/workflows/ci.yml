@@ -21,13 +21,8 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
-      - run: dotnet restore
-      - run: dotnet format --verify-no-changes --no-restore
-      - run: dotnet build -c Release --no-restore -warnaserror -p:EnforceCodeStyleInBuild=true -p:AnalysisLevel=latest
-      - name: Fail on vulnerable NuGet packages
-        run: |
-          dotnet list package --vulnerable --include-transitive 2>&1 | tee vulnerable.txt
-          ! grep -q "has the following vulnerable packages" vulnerable.txt
+      - name: Run shared build and quality checks
+        run: python3 scripts/release_checks.py
 
   secrets:
     name: Secret scan

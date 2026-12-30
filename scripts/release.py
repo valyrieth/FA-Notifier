@@ -18,6 +18,8 @@ import sys
 import urllib.error
 import urllib.request
 
+from release_checks import QUALITY_CHECKS, QualityCheck, run_quality_check
+
 try:
     from rich.console import Console
     from rich.panel import Panel
@@ -37,13 +39,14 @@ SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$")
 ICONS = {"ok": "[green]✔[/]", "warn": "[yellow]![/]", "fail": "[red]✘[/]"}
 
 
-def run(*cmd):
-    result = subprocess.run(cmd, capture_output=True, text=True)
+def run(*cmd, read_only=False):
+    env = dict(os.environ, GIT_NO_LAZY_FETCH="1") if read_only else None
+    result = subprocess.run(cmd, capture_output=True, text=True, env=env)
     return result.returncode, (result.stdout + result.stderr).strip()
 
 
-def git(*args):
-    code, output = run("git", *args)
+def git(*args, read_only=False):
+    code, output = run("git", *args, read_only=read_only)
     if code != 0:
         raise RuntimeError(output or f"git {' '.join(args)} failed")
     return output
@@ -60,7 +63,7 @@ def repo_slug():
 
 # Each check returns (status, detail); status is "ok", "warn" or "fail".
 def check_clean():
-    changes = git("status", "--porcelain")
+    changes = git("--no-optional-locks", "status", "--porcelain", read_only=True)
     return ("fail", f"{len(changes.splitlines())} uncommitted change(s)") if changes else ("ok", "working tree clean")
 
 
@@ -69,14 +72,29 @@ def check_branch():
     return ("ok", "on main") if branch == "main" else ("fail", f"on '{branch}', releases are cut from main")
 
 
-def check_synced():
-    code, output = run("git", "fetch", "origin", "main", "--tags", "--quiet")
+def remote_main_counts():
+    ref = "refs/heads/main"
+    code, output = run("git", "ls-remote", "--exit-code", "origin", ref)
     if code != 0:
-        return "fail", f"git fetch failed: {tail(output, 3)}"
-    behind, ahead = git("rev-list", "--left-right", "--count", "origin/main...HEAD").split()
-    if behind != "0":
+        raise RuntimeError(f"could not read origin/main: {tail(output, 3) or f'git ls-remote exited {code}'}")
+    match = re.search(rf"^([0-9a-f]{{40}}|[0-9a-f]{{64}})\t{ref}$", output, re.MULTILINE)
+    if not match:
+        raise RuntimeError("could not read origin/main: unexpected git ls-remote output")
+    remote = match.group(1)
+    if run("git", "cat-file", "-e", f"{remote}^{{commit}}", read_only=True)[0] != 0:
+        return None
+    counts = git("rev-list", "--left-right", "--count", f"{remote}...HEAD", read_only=True)
+    return tuple(int(n) for n in counts.split())
+
+
+def check_synced():
+    counts = remote_main_counts()
+    if counts is None:
+        return "fail", "origin/main is not available locally, run git fetch origin main"
+    behind, ahead = counts
+    if behind:
         return "fail", f"{behind} commit(s) behind origin/main, run git pull"
-    if ahead != "0":
+    if ahead:
         return "fail", f"{ahead} commit(s) not pushed yet"
     return "ok", "in sync with origin/main"
 
@@ -108,7 +126,13 @@ def fix_branch():
 
 
 def fix_synced():
-    behind, ahead = (int(n) for n in git("rev-list", "--left-right", "--count", "origin/main...HEAD").split())
+    counts = remote_main_counts()
+    if counts is None:
+        if not Confirm.ask("Pull from origin/main (fast-forward only)?", default=True):
+            return False
+        git("pull", "--ff-only", "origin", "main")
+        return True
+    behind, ahead = counts
     if behind and not ahead:
         if not Confirm.ask(f"Pull {behind} new commit(s) from origin/main?", default=True):
             return False
@@ -118,6 +142,8 @@ def fix_synced():
         if not Confirm.ask(f"Push {ahead} local commit(s) to origin/main?", default=False):
             return False
         git("push", "origin", "main")
+        return True
+    if not (behind or ahead):
         return True
     console.print("[red]main has diverged from origin/main; resolve it by hand.[/]")
     return False
@@ -148,13 +174,12 @@ def check_ci():
     return "ok", f"{len(runs)} GitHub check(s) green for {sha[:7]}"
 
 
-def command_check(label, *cmd, fail_if=None):
-    def check():
-        code, output = run(*cmd)
-        failed = code != 0 or (fail_if is not None and fail_if in output)
-        return ("fail", tail(output)) if failed else ("ok", label)
+def quality_check(check):
+    def evaluate_quality():
+        passed, output = run_quality_check(check)
+        return ("ok", check.success) if passed else ("fail", tail(output))
 
-    return check
+    return evaluate_quality
 
 
 def build_checks(include_docker):
@@ -163,33 +188,17 @@ def build_checks(include_docker):
         ("Branch", check_branch),
         ("Up to date", check_synced),
         ("GitHub CI", check_ci),
-        ("Restore", command_check("packages restored", "dotnet", "restore")),
-        ("Format", command_check("code style clean", "dotnet", "format", "--verify-no-changes", "--no-restore")),
-        (
-            "Build",
-            command_check(
-                "release build, warnings as errors",
-                "dotnet", "build", "-c", "Release", "--no-restore", "-warnaserror",
-                "-p:EnforceCodeStyleInBuild=true", "-p:AnalysisLevel=latest",
-            ),
-        ),
-        (
-            "Vulnerabilities",
-            command_check(
-                "no vulnerable NuGet packages",
-                "dotnet", "list", "package", "--vulnerable", "--include-transitive",
-                fail_if="has the following vulnerable packages",
-            ),
-        ),
     ]
+    quality_checks = QUALITY_CHECKS
     if include_docker:
-        checks.append((
-            "Docker image",
-            command_check(
+        quality_checks += (
+            QualityCheck(
+                "Docker image",
                 "image builds",
-                "docker", "build", "-t", "fa-notifier:release-check", "--build-arg", "VERSION=0.0.0-release-check", ".",
+                ("docker", "build", "-t", "fa-notifier:release-check", "--build-arg", "VERSION=0.0.0-release-check", "."),
             ),
-        ))
+        )
+    checks.extend((check.name, quality_check(check)) for check in quality_checks)
     return checks
 
 
@@ -226,7 +235,7 @@ def evaluate(name, check):
 
 
 def latest_tag():
-    code, output = run("git", "describe", "--tags", "--abbrev=0", "--match", "v*")
+    code, output = run("git", "describe", "--tags", "--abbrev=0", "--match", "v*", read_only=True)
     return output if code == 0 else None
 
 
@@ -245,7 +254,7 @@ def suggest_versions(last):
 
 def show_changes(last):
     log_range = f"{last}..HEAD" if last else "HEAD"
-    commits = git("log", log_range, "--pretty=format:%h\t%an\t%s", "-n", "15").splitlines()
+    commits = git("log", log_range, "--pretty=format:%h\t%an\t%s", "-n", "15", read_only=True).splitlines()
     if not commits:
         console.print("[yellow]No commits since the last tag.[/]")
         return 0
@@ -271,17 +280,37 @@ def choose_version(last):
 
 
 def tag_available(tag):
-    if run("git", "rev-parse", "-q", "--verify", f"refs/tags/{tag}")[0] == 0:
+    code, output = run("git", "show-ref", "--verify", "--quiet", f"refs/tags/{tag}")
+    if code == 0:
         return "tag already exists locally"
-    code, output = run("git", "ls-remote", "--tags", "origin", f"refs/tags/{tag}")
-    if code == 0 and output:
+    if code != 1:
+        raise RuntimeError(f"could not check local tag {tag}: {tail(output, 3) or f'git show-ref exited {code}'}")
+    code, output = run("git", "ls-remote", "--exit-code", "--tags", "origin", f"refs/tags/{tag}")
+    if code == 0:
         return "tag already exists on origin"
-    return None
+    if code == 2:
+        return None
+    raise RuntimeError(f"could not check tag {tag} on origin: {tail(output, 3) or f'git ls-remote exited {code}'}")
 
 
 def sign_tags():
     _, value = run("git", "config", "--get", "--type=bool", "tag.gpgsign")
     return value == "true"
+
+
+def publish_tag(tag, signed):
+    git("tag", "-s" if signed else "-a", tag, "-m", tag)
+    try:
+        git("push", "origin", tag)
+    except RuntimeError as error:
+        git("tag", "-d", tag)
+        console.print(f"[red]Push failed, local tag removed:[/] {error}")
+        return 1
+
+    slug = repo_slug()
+    links = f"https://github.com/{slug}/actions\nhttps://github.com/{slug}/releases" if slug else "Check the Actions tab."
+    console.print(Panel(f"[bold green]{tag} pushed.[/] The workflow is building and publishing it.\n\n{links}", border_style="green"))
+    return 0
 
 
 def main():
@@ -337,18 +366,7 @@ def main():
         console.print("Cancelled, nothing was changed.")
         return 1
 
-    git("tag", "-s" if signed else "-a", f"v{version}", "-m", f"v{version}")
-    try:
-        git("push", "origin", f"v{version}")
-    except RuntimeError as error:
-        git("tag", "-d", f"v{version}")
-        console.print(f"[red]Push failed, local tag removed:[/] {error}")
-        return 1
-
-    slug = repo_slug()
-    links = f"https://github.com/{slug}/actions\nhttps://github.com/{slug}/releases" if slug else "Check the Actions tab."
-    console.print(Panel(f"[bold green]v{version} pushed.[/] The workflow is building and publishing it.\n\n{links}", border_style="green"))
-    return 0
+    return publish_tag(f"v{version}", signed)
 
 
 if __name__ == "__main__":
