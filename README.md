@@ -104,7 +104,7 @@ Edit `settings.json`; `//` comments and trailing commas are allowed:
 | Setting | Default | Description |
 | --- | --- | --- |
 | `discordWebhookUrl` | Required | Discord channel webhook URL. Keep it private. |
-| `pollIntervalMinutes` | `30` | Normal check interval, plus up to 10% (at most 30 seconds) of random delay so requests are not perfectly periodic. Below 15,000 registered users online, checks switch to once per minute until the count reaches 15,000. |
+| `pollIntervalMinutes` | `30` | Normal check interval, plus up to 10% (at most 30 seconds) of random delay so requests are not perfectly periodic. Below 15,000 registered users online, checks switch to once per minute. If the count is missing but the dashboard is recognized, notifications are still processed at the normal interval. |
 | `failureAlertThreshold` | `3` | Number of failed checks in a row before a Discord alert is sent. A login redirect (expired session) alerts immediately. |
 | `logLevel` | `Information` | Minimum log level: `Trace`, `Debug`, `Information`, `Warning`, `Error`, `Critical`, or `None`. |
 | `maxLogFileSizeMiB` | `20` | Maximum size of each log file in MiB, including its continuation line. Set a positive whole number. The default matches [VS Code's large-file size threshold](https://github.com/microsoft/vscode/blob/1e3dc27c78aa4213315b9772d2207218901bcbb3/src/vs/editor/common/model/textModel.ts#L160). |

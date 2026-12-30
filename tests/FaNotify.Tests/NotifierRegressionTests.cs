@@ -40,6 +40,21 @@ public sealed class NotifierRegressionTests(TestContext context)
     }
 
     [TestMethod]
+    public async Task FetchAsync_MissingUserCount_StillParsesRecognizedNotifications()
+    {
+        var snapshot = await FetchAsync("""<a class="notification-container inline" href="/msg/submissions/">1</a>""");
+
+        Assert.IsNull(snapshot.RegisteredUsers);
+        Assert.AreEqual("submissions:42", Assert.ContainsSingle(snapshot.Items).Id);
+    }
+
+    [TestMethod]
+    public async Task FetchAsync_UnrecognizedPage_DoesNotReportAnEmptyDashboard()
+    {
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => FetchAsync("<p>Temporarily unavailable</p>"));
+    }
+
+    [TestMethod]
     public async Task SendAsync_LaterBatchRejected_ReportsOnlyAcceptedBatch()
     {
         var requests = 0;

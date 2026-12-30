@@ -23,7 +23,10 @@ internal static partial class LogMessages
     public static partial void CheckStarting(this ILogger logger);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Snapshot received: registered users={Users:N0}; category counts=[{Counts}]; parsed items={Items}; count fallbacks={Fallbacks}.")]
-    public static partial void SnapshotReceived(this ILogger logger, int users, string counts, int items, int fallbacks);
+    public static partial void SnapshotReceived(this ILogger logger, int? users, string counts, int items, int fallbacks);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Fur Affinity's registered-user count could not be read. Notifications will still be processed; polling every {Minutes} minutes.")]
+    public static partial void RegisteredUserCountUnavailable(this ILogger logger, int minutes);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Fur Affinity reports {Users:N0} registered users online, below {Threshold:N0}. Polling every minute until the count reaches that number.")]
     public static partial void PollingStartedFast(this ILogger logger, int users, int threshold);

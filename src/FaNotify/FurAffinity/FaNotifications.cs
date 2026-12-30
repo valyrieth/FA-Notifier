@@ -54,6 +54,7 @@ internal static partial class FaNotifications
 
         var notifications = NotificationTypes.All.ToDictionary(type => type, _ => 0);
         var categoryUrls = new Dictionary<string, Uri>(StringComparer.OrdinalIgnoreCase);
+        var recognizedDashboard = false;
         var links = document.DocumentNode.SelectNodes(
             "//a[contains(concat(' ', normalize-space(@class), ' '), ' notification-container ') and contains(concat(' ', normalize-space(@class), ' '), ' inline ')]");
 
@@ -74,10 +75,16 @@ internal static partial class FaNotifications
                     notifications[type] = count;
                     if (TryGetFaUri(homeUri, href, out var categoryUrl))
                     {
+                        recognizedDashboard = true;
                         categoryUrls[type] = categoryUrl;
                     }
                 }
             }
+        }
+
+        if (registeredUsers is null && !recognizedDashboard)
+        {
+            throw new InvalidDataException("Could not recognize Fur Affinity's notification dashboard; notification state was not updated.");
         }
 
         var items = new List<NotificationItem>();
@@ -146,12 +153,12 @@ internal static partial class FaNotifications
         return new NotificationSnapshot(registeredUsers, notifications, categoryUrls, items, countFallbacks);
     }
 
-    private static int ParseRegisteredUserCount(HtmlDocument document)
+    private static int? ParseRegisteredUserCount(HtmlDocument document)
     {
         var match = RegisteredUsersPattern().Match(document.DocumentNode.InnerText);
         if (!match.Success || !int.TryParse(match.Groups["count"].Value, NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out var count))
         {
-            throw new InvalidDataException("Could not read Fur Affinity's registered-user count; notification state was not updated.");
+            return null;
         }
 
         return count;

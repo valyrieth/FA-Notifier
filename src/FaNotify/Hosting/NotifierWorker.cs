@@ -70,7 +70,7 @@ internal sealed class NotifierWorker(
                 }
 
                 var wasFastPolling = fastPolling;
-                fastPolling = snapshot.RegisteredUsers < RegisteredUserThreshold;
+                fastPolling = snapshot.RegisteredUsers is < RegisteredUserThreshold;
                 LogPollingStatus(startupStatusLogged, wasFastPolling, fastPolling, snapshot.RegisteredUsers);
                 startupStatusLogged = true;
 
@@ -152,28 +152,34 @@ internal sealed class NotifierWorker(
     private static TimeSpan Jitter(TimeSpan interval) =>
         TimeSpan.FromSeconds(Random.Shared.NextDouble() * Math.Min(30, interval.TotalSeconds * 0.1));
 
-    private void LogPollingStatus(bool statusAlreadyLogged, bool wasFastPolling, bool fastPolling, int registeredUsers)
+    private void LogPollingStatus(bool statusAlreadyLogged, bool wasFastPolling, bool fastPolling, int? registeredUsers)
     {
+        if (registeredUsers is not { } users)
+        {
+            logger.RegisteredUserCountUnavailable(config.IntervalMinutes);
+            return;
+        }
+
         if (!statusAlreadyLogged)
         {
             if (fastPolling)
             {
-                logger.PollingStartedFast(registeredUsers, RegisteredUserThreshold);
+                logger.PollingStartedFast(users, RegisteredUserThreshold);
             }
             else
             {
-                logger.PollingStartedNormal(registeredUsers, config.IntervalMinutes);
+                logger.PollingStartedNormal(users, config.IntervalMinutes);
             }
         }
         else if (wasFastPolling != fastPolling)
         {
             if (fastPolling)
             {
-                logger.PollingSwitchedToFast(registeredUsers, RegisteredUserThreshold);
+                logger.PollingSwitchedToFast(users, RegisteredUserThreshold);
             }
             else
             {
-                logger.PollingResumedNormal(registeredUsers, RegisteredUserThreshold, config.IntervalMinutes);
+                logger.PollingResumedNormal(users, RegisteredUserThreshold, config.IntervalMinutes);
             }
         }
     }
