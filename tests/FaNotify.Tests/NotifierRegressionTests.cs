@@ -160,6 +160,58 @@ public sealed class NotifierRegressionTests(TestContext context)
         Assert.AreEqual(600, (firstPart + lastPart).Count(c => c == message[0]));
     }
 
+    [TestMethod]
+    [DoNotParallelize]
+    public void Logging_DefaultLimit_RotatesWithoutExceedingTwentyMiB()
+    {
+        using var temp = new TemporaryDirectory();
+        var path = Path.Combine(temp.Path, "test.log");
+        const int halfLimit = 10 * 1024 * 1024;
+        var entry = new string('x', 11 * 1024 * 1024);
+        var originalOutput = Console.Out;
+        try
+        {
+            Console.SetOut(TextWriter.Null);
+            using var provider = new AppLoggerProvider(path);
+            var logger = provider.CreateLogger(nameof(NotifierRegressionTests));
+            logger.Log(LogLevel.Information, 0, entry, null, (value, _) => value);
+            logger.Log(LogLevel.Information, 0, entry, null, (value, _) => value);
+        }
+        finally
+        {
+            Console.SetOut(originalOutput);
+        }
+
+        var logs = Directory.GetFiles(temp.Path, "*.log");
+        Assert.HasCount(2, logs);
+        foreach (var log in logs)
+        {
+            Assert.IsGreaterThan(halfLimit, new FileInfo(log).Length);
+            Assert.IsLessThanOrEqualTo(2 * halfLimit, new FileInfo(log).Length);
+        }
+
+        Assert.AreEqual("Log continues in test.part-0002.log.", File.ReadLines(path).Last());
+    }
+
+    [TestMethod]
+    public void Logging_NextFileAlreadyExists_LeavesBothFilesUnchanged()
+    {
+        using var temp = new TemporaryDirectory();
+        var path = Path.Combine(temp.Path, "test.log");
+        var next = Path.Combine(temp.Path, "test.part-0002.log");
+        using var provider = new AppLoggerProvider(path) { MaxFileSizeBytes = 256 };
+        var logger = provider.CreateLogger(nameof(NotifierRegressionTests));
+        logger.LogInformation("First entry");
+        var initial = File.ReadAllText(path);
+        File.WriteAllText(next, "Existing log");
+
+        var oversized = new string('x', 256);
+        Assert.ThrowsExactly<IOException>(() => logger.Log(LogLevel.Information, 0, oversized, null, (value, _) => value));
+
+        Assert.AreEqual(initial, File.ReadAllText(path));
+        Assert.AreEqual("Existing log", File.ReadAllText(next));
+    }
+
     private async Task<NotificationSnapshot> FetchAsync(string homepage)
     {
         using var client = new HttpClient(new StubHandler(request => new HttpResponseMessage(HttpStatusCode.OK)
