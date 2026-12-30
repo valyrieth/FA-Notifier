@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 FROM mcr.microsoft.com/dotnet/sdk:10.0-alpine AS build
 WORKDIR /src
-COPY Directory.Build.props FaNotify.slnx ./
+COPY Directory.Build.props ./
 COPY src/FaNotify/FaNotify.csproj src/FaNotify/
-RUN dotnet restore
+RUN dotnet restore src/FaNotify
 COPY src/ src/
 ARG VERSION=0.0.0-dev
 RUN dotnet publish src/FaNotify -c Release --no-restore -p:UseAppHost=false -p:InformationalVersion=${VERSION} -o /out
