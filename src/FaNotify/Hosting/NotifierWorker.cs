@@ -75,7 +75,7 @@ internal sealed class NotifierWorker(
                 LogPollingStatus(startupStatusLogged, wasFastPolling, fastPolling, snapshot.RegisteredUsers);
                 startupStatusLogged = true;
 
-                var newItems = CollectNewItems(snapshot, state);
+                var newItems = NotificationSelection.CollectNewItems(snapshot, config.NotifyOn, state.SeenItems, logger);
                 await delivery.SendAsync(discordClient, config.WebhookUrl, config.NotificationPrefix, newItems, stoppingToken);
                 if (newItems.Count > 0)
                 {
@@ -181,57 +181,6 @@ internal sealed class NotifierWorker(
         }
     }
 
-    private List<NotificationItem> CollectNewItems(NotificationSnapshot snapshot, NotificationState state)
-    {
-        List<NotificationItem> newItems = [];
-        foreach (var item in snapshot.Items)
-        {
-            if (!config.NotifyOn.Contains(item.Type))
-            {
-                logger.SkippingDisabledType(item.Type, item.Id);
-                continue;
-            }
-
-            if (state.SeenItems.ContainsKey(item.Id))
-            {
-                logger.SkippingDelivered(item.Type, item.Id, item.Title);
-                continue;
-            }
-
-            newItems.Add(item);
-        }
-
-        foreach (var type in snapshot.CountFallbacks)
-        {
-            var count = snapshot.Counts.GetValueOrDefault(type);
-            var fallbackId = $"count:{type}:{count}";
-            if (!config.NotifyOn.Contains(type))
-            {
-                logger.SkippingDisabledFallback(type);
-                continue;
-            }
-
-            if (state.SeenItems.ContainsKey(fallbackId))
-            {
-                logger.SkippingDeliveredFallback(type, count);
-                continue;
-            }
-
-            logger.CreatingFallback(type, count);
-            newItems.Add(new NotificationItem(
-                fallbackId,
-                type,
-                $"{char.ToUpperInvariant(type[0]) + type[1..]} notification count changed",
-                $"There are {count} unread notifications. FA's item details were not recognized on this page.",
-                snapshot.CategoryUrls.GetValueOrDefault(type, new Uri("https://www.furaffinity.net/")).ToString(),
-                null,
-                null,
-                null));
-        }
-
-        return newItems;
-    }
-
     private void SaveRefreshedCookies()
     {
         try
@@ -268,11 +217,11 @@ internal sealed class NotifierWorker(
         {
             expiryLogged = true;
             loggedExpiry = expiry;
-            if (expiry is { } known)
+            if (expiry is { } known && logger.IsEnabled(LogLevel.Information))
             {
                 logger.CookiesExpire(FormatExpiry(known), (known - DateTimeOffset.UtcNow).TotalDays);
             }
-            else
+            else if (expiry is null)
             {
                 logger.CookiesDoNotExpire();
             }
@@ -328,7 +277,7 @@ internal sealed class NotifierWorker(
             logger.StatusAlertSent(alertName);
             return true;
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             logger.StatusAlertFailed(alertName, exception.Message);
             return false;

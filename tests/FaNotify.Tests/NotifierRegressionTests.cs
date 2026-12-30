@@ -55,6 +55,25 @@ public sealed class NotifierRegressionTests(TestContext context)
     }
 
     [TestMethod]
+    public void CollectNewItems_FiltersDeliveredAndDisabledItems_AndKeepsNewCountFallback()
+    {
+        var fallbackUrl = new Uri("https://www.furaffinity.net/msg/others/");
+        var snapshot = new NotificationSnapshot(20000, new() { ["comments"] = 2, ["watches"] = 1 },
+            new() { ["comments"] = fallbackUrl },
+            [new("submissions:42", "submissions", "Seen", "", "https://example.invalid", null, null, null),
+             new("notes:1", "notes", "Disabled", "", "https://example.invalid", null, null, null)],
+            ["comments", "watches"]);
+        var enabled = new HashSet<string> { "submissions", "comments" };
+        var seen = new Dictionary<string, DateTimeOffset> { ["submissions:42"] = DateTimeOffset.UnixEpoch };
+
+        var result = NotificationSelection.CollectNewItems(snapshot, enabled, seen, NullLogger.Instance);
+
+        var fallback = Assert.ContainsSingle(result);
+        Assert.AreEqual("count:comments:2", fallback.Id);
+        Assert.AreEqual(fallbackUrl.ToString(), fallback.Url);
+    }
+
+    [TestMethod]
     public async Task SendAsync_LaterBatchRejected_ReportsOnlyAcceptedBatch()
     {
         var requests = 0;
