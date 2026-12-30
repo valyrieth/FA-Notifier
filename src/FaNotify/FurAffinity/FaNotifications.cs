@@ -1,12 +1,9 @@
 using System.Globalization;
-using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
-using FaNotify.Http;
 using FaNotify.Logging;
 using FaNotify.Notifications;
-using FaNotify.Solver;
 using HtmlAgilityPack;
 using Microsoft.Extensions.Logging;
 
@@ -24,9 +21,6 @@ internal static partial class FaNotifications
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex WhitespacePattern();
-
-    [GeneratedRegex("""<input[^>]+type=["']password["']""", RegexOptions.IgnoreCase)]
-    private static partial Regex PasswordInputPattern();
 
     [GeneratedRegex(@"/view/(?<id>\d+)", RegexOptions.IgnoreCase)]
     private static partial Regex ViewIdPattern();
@@ -54,8 +48,8 @@ internal static partial class FaNotifications
         ILogger logger,
         CancellationToken cancellationToken)
     {
-        var homePage = await DownloadPageAsync(client, solverClient, cookies, useFlareSolverr, logger, HomePage, cancellationToken);
-        var document = ParseDocument(homePage);
+        var pages = new FaPageClient(client, solverClient, cookies, useFlareSolverr, logger);
+        var (document, homeUri) = await pages.GetDocumentAsync(HomePage, cancellationToken);
         var registeredUsers = ParseRegisteredUserCount(document);
 
         var notifications = NotificationTypes.All.ToDictionary(type => type, _ => 0);
@@ -78,7 +72,7 @@ internal static partial class FaNotifications
                 if (match.Success && int.TryParse(match.Value, NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out var count))
                 {
                     notifications[type] = count;
-                    if (TryGetFaUri(homePage.Uri, href, out var categoryUrl))
+                    if (TryGetFaUri(homeUri, href, out var categoryUrl))
                     {
                         categoryUrls[type] = categoryUrl;
                     }
@@ -109,8 +103,7 @@ internal static partial class FaNotifications
             var pageKey = categoryUrl.GetLeftPart(UriPartial.Query);
             if (!detailPages.TryGetValue(pageKey, out var detail))
             {
-                var detailPage = await DownloadPageAsync(client, solverClient, cookies, useFlareSolverr, logger, categoryUrl, cancellationToken);
-                detail = (ParseDocument(detailPage), detailPage.Uri);
+                detail = await pages.GetDocumentAsync(categoryUrl, cancellationToken);
                 detailPages[pageKey] = detail;
             }
 
@@ -162,79 +155,6 @@ internal static partial class FaNotifications
         }
 
         return count;
-    }
-
-    // FlareSolverr starts a real browser, so it is only used when Cloudflare actually challenges a normal request.
-    private static async Task<(HttpStatusCode StatusCode, string Html, Uri Uri)> DownloadPageAsync(
-        HttpClient client,
-        HttpClient solverClient,
-        CookieSession cookies,
-        bool useFlareSolverr,
-        ILogger logger,
-        Uri target,
-        CancellationToken cancellationToken)
-    {
-        logger.FetchingPage(target.Host, target.AbsolutePath);
-        using var response = await HttpRetry.SendAsync(
-            async token =>
-            {
-                using var request = new HttpRequestMessage(HttpMethod.Get, target);
-                if (cookies.ClearanceUserAgent is { } userAgent)
-                {
-                    request.Headers.UserAgent.Clear();
-                    request.Headers.UserAgent.ParseAdd(userAgent);
-                }
-
-                return await client.SendAsync(request, token);
-            },
-            logger,
-            "Fur Affinity request",
-            cancellationToken);
-        var html = await response.Content.ReadAsStringAsync(cancellationToken);
-        var responseUri = response.RequestMessage?.RequestUri ?? target;
-        logger.ReceivedPage((int)response.StatusCode, responseUri.Host, responseUri.AbsolutePath, html.Length);
-        if (!useFlareSolverr || !IsCloudflareChallenge(response.StatusCode, html))
-        {
-            return (response.StatusCode, html, responseUri);
-        }
-
-        logger.SolverFallback(target.Host, target.AbsolutePath, (int)response.StatusCode);
-        var solved = await FlareSolverr.FetchPageAsync(solverClient, target, cookies.Container, cancellationToken);
-        cookies.ImportSolverResult(solved.Cookies, solved.UserAgent);
-        logger.ReceivedPage((int)solved.StatusCode, solved.FinalUri.Host, solved.FinalUri.AbsolutePath, solved.Html.Length);
-        return (solved.StatusCode, solved.Html, solved.FinalUri);
-    }
-
-    private static bool IsCloudflareChallenge(HttpStatusCode status, string html) =>
-        status is HttpStatusCode.Forbidden or HttpStatusCode.ServiceUnavailable
-        && (html.Contains("cloudflare", StringComparison.OrdinalIgnoreCase)
-            || html.Contains("cf-chl-", StringComparison.OrdinalIgnoreCase)
-            || html.Contains("challenge-platform", StringComparison.OrdinalIgnoreCase));
-
-    private static HtmlDocument ParseDocument((HttpStatusCode StatusCode, string Html, Uri Uri) page)
-    {
-        if (IsLoginPage(page.Html) || page.Uri.AbsolutePath.StartsWith("/login", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new SessionExpiredException("FurAffinity redirected to login. Refresh cookies.txt and restart the container.");
-        }
-
-        if (page.StatusCode == HttpStatusCode.Forbidden)
-        {
-            var challengedByCloudflare = IsCloudflareChallenge(page.StatusCode, page.Html);
-            var reason = challengedByCloudflare
-                ? "FurAffinity's Cloudflare security check blocked the request. Check the User-Agent and network/IP; cookies alone cannot pass this challenge."
-                : "FurAffinity denied the request. The session may be invalid, or the request may be blocked by FA's security rules.";
-            throw new HttpRequestException($"FurAffinity returned HTTP 403 at {page.Uri.Host}{page.Uri.AbsolutePath}. {reason}");
-        }
-
-        if ((int)page.StatusCode is < 200 or >= 300)
-        {
-            throw new HttpRequestException($"FurAffinity returned HTTP {(int)page.StatusCode} at {page.Uri.Host}{page.Uri.AbsolutePath}.");
-        }
-
-        var document = new HtmlDocument();
-        document.LoadHtml(page.Html);
-        return document;
     }
 
     private static NotificationItem? ParseItem(HtmlNode row, string type, Uri pageUri, ILogger logger)
@@ -473,9 +393,4 @@ internal static partial class FaNotifications
 
     private static string Limit(string text, int maxLength) => text.Length <= maxLength ? text : text[..(maxLength - 3)] + "...";
 
-    private static bool IsLoginPage(string html)
-    {
-        return html.Contains("<form", StringComparison.OrdinalIgnoreCase)
-            && PasswordInputPattern().IsMatch(html);
-    }
 }
