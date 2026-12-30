@@ -396,7 +396,7 @@ internal static partial class FaNotifications
         ", ",
         document.DocumentNode.SelectNodes("//*[@id][self::section or self::div or self::ul or self::form or self::table]")
             ?.Select(node => node.Id)
-            .Take(30) ?? Enumerable.Empty<string>());
+            .Take(30) ?? []);
 
     private static string Limit(string text, int maxLength) => text.Length <= maxLength ? text : text[..(maxLength - 3)] + "...";
 

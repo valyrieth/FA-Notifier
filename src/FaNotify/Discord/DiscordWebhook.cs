@@ -22,7 +22,7 @@ internal static class DiscordWebhook
         {
             logger.SendingBatch(index + 1, batch.Length);
             var content = index == 0 && !string.IsNullOrWhiteSpace(prefix) ? prefix : null;
-            var payload = new DiscordPayload(content, batch.Select(ToEmbed).ToArray());
+            var payload = new DiscordPayload(content, [.. batch.Select(ToEmbed)]);
 
             using var response = await HttpRetry.SendAsync(
                 token => client.PostAsJsonAsync(webhookUrl, payload, AppJsonContext.Default.DiscordPayload, token),

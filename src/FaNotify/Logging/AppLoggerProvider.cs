@@ -3,15 +3,10 @@ using Microsoft.Extensions.Logging;
 
 namespace FaNotify.Logging;
 
-internal sealed class AppLoggerProvider : ILoggerProvider
+internal sealed class AppLoggerProvider(string path) : ILoggerProvider
 {
     private readonly Lock gate = new();
-    private readonly RollingLogFile file;
-
-    public AppLoggerProvider(string path)
-    {
-        file = new RollingLogFile(path);
-    }
+    private readonly RollingLogFile file = new(path);
 
     public long MaxFileSizeBytes { private get; set; } = AppSettings.DefaultMaxLogFileSizeMiB * AppSettings.BytesPerMiB;
 
