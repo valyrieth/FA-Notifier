@@ -88,6 +88,36 @@ public sealed class NotifierRegressionTests(TestContext context)
     }
 
     [TestMethod]
+    public async Task SendAsync_SaveFails_RetriesPersistenceWithoutResendingAcceptedItems()
+    {
+        using var temp = new TemporaryDirectory();
+        var parent = Path.Combine(temp.Path, "data");
+        File.WriteAllText(parent, "blocks directory creation");
+        var path = Path.Combine(parent, "state.json");
+        var requests = 0;
+        using var client = new HttpClient(new StubHandler(_ =>
+        {
+            requests++;
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        }));
+        var state = new NotificationState();
+        var delivery = new NotificationDelivery(path, state, NullLogger.Instance);
+        var item = new NotificationItem("submissions:42", "submissions", "Title", "Description",
+            "https://example.invalid", null, null, null);
+
+        var failure = await Assert.ThrowsExactlyAsync<NotificationDeliveryException>(() =>
+            delivery.SendAsync(client, "https://example.invalid", "", [item], context.CancellationToken));
+        Assert.Contains("saving delivery history failed", failure.Message);
+        Assert.IsTrue(state.SeenItems.ContainsKey(item.Id));
+
+        File.Delete(parent);
+        await delivery.SendAsync(client, "https://example.invalid", "", [], context.CancellationToken);
+
+        Assert.AreEqual(1, requests);
+        Assert.IsTrue(StateFile.Load(path).SeenItems.ContainsKey(item.Id));
+    }
+
+    [TestMethod]
     public void Logging_OversizedUtf8Entry_RotatesAndNamesTheNextFile()
     {
         using var temp = new TemporaryDirectory();

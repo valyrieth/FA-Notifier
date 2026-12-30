@@ -97,6 +97,8 @@ The notifier runs as that non-root UID/GID. Creating the data and log folders be
 
 The Compose bind mounts keep state in `./fa-notifier/data/notifications.json` and create a unique log file under `./fa-notifier/logs/` on every boot. When a log reaches `maxLogFileSizeMiB`, logging continues in a numbered file, and the previous file ends with the next filename. Existing logs are not modified or deleted. Each notification is logged as delivered only after Discord accepts its batch, and the saved state is updated after every accepted batch, so a failure part-way through a large set does not cause already-delivered items to be sent again. Stop the service with `docker compose down`; the notification history and log files remain on the host.
 
+Discord retries are unchanged: if Discord accepts a request but its response never arrives, a retry can produce duplicate notifications. If saving accepted IDs fails, the notifier retries the save before sending more batches, but a restart before the save succeeds can still cause duplicates.
+
 ## Settings
 
 Edit `settings.json`; `//` comments and trailing commas are allowed:

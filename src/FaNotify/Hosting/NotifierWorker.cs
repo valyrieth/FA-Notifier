@@ -34,6 +34,7 @@ internal sealed class NotifierWorker(
         var discordClient = httpClientFactory.CreateClient(HttpClientNames.Discord);
         var solverClient = httpClientFactory.CreateClient(HttpClientNames.Solver);
         var state = StateFile.Load(config.StateFile);
+        var delivery = new NotificationDelivery(config.StateFile, state, logger);
         var fastPolling = false;
         var startupStatusLogged = false;
         var failureAlertSent = false;
@@ -75,16 +76,9 @@ internal sealed class NotifierWorker(
                 startupStatusLogged = true;
 
                 var newItems = CollectNewItems(snapshot, state);
+                await delivery.SendAsync(discordClient, config.WebhookUrl, config.NotificationPrefix, newItems, stoppingToken);
                 if (newItems.Count > 0)
                 {
-                    await DiscordWebhook.SendAsync(
-                        discordClient,
-                        logger,
-                        config.WebhookUrl,
-                        config.NotificationPrefix,
-                        newItems,
-                        delivered => RecordDelivered(state, delivered),
-                        stoppingToken);
                     logger.SentItems(newItems.Count);
                 }
                 else
@@ -122,11 +116,14 @@ internal sealed class NotifierWorker(
                 }
                 else if (exception is SessionExpiredException || consecutiveFailures >= config.FailureAlertThreshold)
                 {
+                    var message = exception is NotificationDeliveryException
+                        ? "Discord delivery or saving delivery history failed. Check the application logs for details."
+                        : "A FurAffinity check failed. Your session cookies may have expired. Refresh cookies.txt and check the application logs for details.";
                     failureAlertSent = await TrySendStatusAlertAsync(
                         discordClient,
                         "check-failed",
                         "FurAffinity check failed",
-                        "A FurAffinity check failed. Your session cookies may have expired. Refresh cookies.txt and check the application logs for details.",
+                        message,
                         stoppingToken);
                 }
                 else
@@ -315,18 +312,6 @@ internal sealed class NotifierWorker(
 
     private static string FormatExpiry(DateTimeOffset expiry) =>
         expiry.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
-
-    private void RecordDelivered(NotificationState state, IReadOnlyList<NotificationItem> delivered)
-    {
-        foreach (var item in delivered)
-        {
-            state.SeenItems[item.Id] = DateTimeOffset.UtcNow;
-        }
-
-        state.TrimSeenItems();
-        StateFile.Save(config.StateFile, state);
-        logger.StateSaved(state.SeenItems.Count);
-    }
 
     private async Task<bool> TrySendStatusAlertAsync(HttpClient discordClient, string alertName, string title, string description, CancellationToken cancellationToken)
     {
